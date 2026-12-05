@@ -1,0 +1,212 @@
+{
+  "dataset": "116 training utterances across 5 classes evaluated via 5-fold stratified CV + 24 distinct holdout cases",
+  "cv_5fold_macro_f1_mean": 0.8717,
+  "cv_5fold_macro_f1_std": 0.0417,
+  "holdout_classification_accuracy": 0.9583,
+  "nlp_cases": [
+    {
+      "remark": "Applicant has not provided required supporting documents",
+      "expected": "missing_info",
+      "predicted": "missing_info",
+      "correct": true
+    },
+    {
+      "remark": "Required certificate absent from application",
+      "expected": "missing_info",
+      "predicted": "missing_info",
+      "correct": true
+    },
+    {
+      "remark": "Citizen forgot to enclose pan card and domicile record",
+      "expected": "missing_info",
+      "predicted": "missing_info",
+      "correct": true
+    },
+    {
+      "remark": "No utility bill or rental proof attached to dossier",
+      "expected": "missing_info",
+      "predicted": "missing_info",
+      "correct": true
+    },
+    {
+      "remark": "Petitioner must furnish certified marriage registration copy",
+      "expected": "missing_info",
+      "predicted": "missing_info",
+      "correct": true
+    },
+    {
+      "remark": "Pending clearance from Finance department",
+      "expected": "cross_dept_dependency",
+      "predicted": "cross_dept_dependency",
+      "correct": true
+    },
+    {
+      "remark": "Revenue department response awaited",
+      "expected": "cross_dept_dependency",
+      "predicted": "cross_dept_dependency",
+      "correct": true
+    },
+    {
+      "remark": "Waiting for engineering wing cost estimate from Public Works",
+      "expected": "cross_dept_dependency",
+      "predicted": "cross_dept_dependency",
+      "correct": true
+    },
+    {
+      "remark": "Treasury wing budget concurrence has not arrived yet",
+      "expected": "cross_dept_dependency",
+      "predicted": "missing_info",
+      "correct": false
+    },
+    {
+      "remark": "Inter-office reply from Revenue circle pending",
+      "expected": "cross_dept_dependency",
+      "predicted": "cross_dept_dependency",
+      "correct": true
+    },
+    {
+      "remark": "Identity verification and scrutiny pending",
+      "expected": "verification_pending",
+      "predicted": "verification_pending",
+      "correct": true
+    },
+    {
+      "remark": "Field inspection is still under checking",
+      "expected": "verification_pending",
+      "predicted": "verification_pending",
+      "correct": true
+    },
+    {
+      "remark": "Dealing clerk checking land parcel records in archive",
+      "expected": "verification_pending",
+      "predicted": "verification_pending",
+      "correct": true
+    },
+    {
+      "remark": "Junior engineer scheduled spot measurement visit tomorrow",
+      "expected": "verification_pending",
+      "predicted": "verification_pending",
+      "correct": true
+    },
+    {
+      "remark": "Authenticity of uploaded certificate under review",
+      "expected": "verification_pending",
+      "predicted": "verification_pending",
+      "correct": true
+    },
+    {
+      "remark": "Awaiting officer signature for final approval",
+      "expected": "delayed_approval",
+      "predicted": "delayed_approval",
+      "correct": true
+    },
+    {
+      "remark": "Final authorization not signed by approving authority",
+      "expected": "delayed_approval",
+      "predicted": "delayed_approval",
+      "correct": true
+    },
+    {
+      "remark": "Order sheet placed on section officer table for sign off",
+      "expected": "delayed_approval",
+      "predicted": "delayed_approval",
+      "correct": true
+    },
+    {
+      "remark": "Competent authority unavailable to sanction disbursement",
+      "expected": "delayed_approval",
+      "predicted": "delayed_approval",
+      "correct": true
+    },
+    {
+      "remark": "Draft sanction ready pending final administrative nod",
+      "expected": "delayed_approval",
+      "predicted": "delayed_approval",
+      "correct": true
+    },
+    {
+      "remark": "",
+      "expected": "unclassified",
+      "predicted": "unclassified",
+      "correct": true
+    },
+    {
+      "remark": "zqxwv 123",
+      "expected": "unclassified",
+      "predicted": "unclassified",
+      "correct": true
+    },
+    {
+      "remark": "Standard file intake completed smoothly without issue",
+      "expected": "unclassified",
+      "predicted": "unclassified",
+      "correct": true
+    },
+    {
+      "remark": "General inquiry logged for archival reference",
+      "expected": "unclassified",
+      "predicted": "unclassified",
+      "correct": true
+    }
+  ],
+  "detection_accuracy": 1.0,
+  "false_alert_rate": 0.0,
+  "mean_analysis_ms": 17.516,
+  "priority_monotonic_for_fixed_impact_stage": true,
+  "duration_cases": [
+    {
+      "hours": 0,
+      "expected": "On track",
+      "predicted": "On track",
+      "score": 3
+    },
+    {
+      "hours": 10,
+      "expected": "On track",
+      "predicted": "On track",
+      "score": 6
+    },
+    {
+      "hours": 40,
+      "expected": "On track",
+      "predicted": "On track",
+      "score": 15
+    },
+    {
+      "hours": 79,
+      "expected": "On track",
+      "predicted": "On track",
+      "score": 27
+    },
+    {
+      "hours": 81,
+      "expected": "At risk",
+      "predicted": "At risk",
+      "score": 37
+    },
+    {
+      "hours": 90,
+      "expected": "At risk",
+      "predicted": "At risk",
+      "score": 40
+    },
+    {
+      "hours": 101,
+      "expected": "Breached",
+      "predicted": "Breached",
+      "score": 43
+    },
+    {
+      "hours": 150,
+      "expected": "Breached",
+      "predicted": "Breached",
+      "score": 58
+    },
+    {
+      "hours": 200,
+      "expected": "Breached",
+      "predicted": "Breached",
+      "score": 73
+    }
+  ]
+}
