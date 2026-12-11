@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import { Sparkles, FileCheck, RefreshCw, MessageSquare, Send, Bot } from 'lucide-react';
 import { api } from '../api';
-import { Badge } from './UI';
+import { AiScanBar, Badge, ThinkingDots } from './UI';
 
 const QUICK_PROMPTS = [
   'Why is this file delayed?',
@@ -82,7 +82,7 @@ export default function AiShowcase({ file }) {
     : 'Local ML + Document Parser Ready';
 
   return (
-    <section className="ai-showcase">
+    <section className={`ai-showcase${busy || asking ? ' is-busy' : ''}`}>
       <div className="ai-showcase-heading">
         <h3><Sparkles size={20} /> AI Case Copilot</h3>
         <span className="pill"><Bot size={13} /> {providerLabel}</span>
@@ -98,6 +98,8 @@ export default function AiShowcase({ file }) {
           <MessageSquare size={16} /> Ask copilot
         </button>
       </div>
+
+      {busy && <AiScanBar label="Synthesizing case intelligence…" />}
 
       {briefStale && (
         <p className="ai-disclosure">Case record updated since this brief was generated — click Refresh brief to update.</p>
@@ -124,7 +126,7 @@ export default function AiShowcase({ file }) {
           </div>
 
           {tab === 'summary' && brief && (
-            <div>
+            <div className="tab-panel-enter" key="summary">
               <h4>{brief.kind} summary</h4>
               <p className="preserve-lines">{brief.summary}</p>
               <p>{brief.context}</p>
@@ -144,7 +146,7 @@ export default function AiShowcase({ file }) {
           )}
 
           {tab === 'documents' && brief && (
-            <div>
+            <div className="tab-panel-enter" key="documents">
               <h4><FileCheck size={17} /> Document &amp; verification checklist</h4>
               <p>Cross-checked against uploaded attachments and staff remarks. Verify before requesting items.</p>
               {brief.missing_clue && (
@@ -155,7 +157,7 @@ export default function AiShowcase({ file }) {
               )}
               <ul className="document-checks">
                 {brief.documents.map((d, i) => (
-                  <li key={i}>
+                  <li key={i} style={{ '--row-i': i }}>
                     <div>
                       <b>{d.item}</b>
                       {d.reason && <small>{d.reason}</small>}
@@ -168,7 +170,7 @@ export default function AiShowcase({ file }) {
           )}
 
           {tab === 'ask' && (
-            <div className="ai-chat">
+            <div className="ai-chat tab-panel-enter" key="ask">
               <div className="prompt-chips">
                 {QUICK_PROMPTS.map(p => (
                   <button key={p} type="button" className="chip" disabled={asking} onClick={() => askCopilot(p)}>
@@ -176,7 +178,7 @@ export default function AiShowcase({ file }) {
                   </button>
                 ))}
               </div>
-              {qa.length > 0 && (
+              {(qa.length > 0 || asking) && (
                 <div className="qa-thread">
                   {qa.map((item, i) => (
                     <div key={i} className="qa-pair">
@@ -187,6 +189,11 @@ export default function AiShowcase({ file }) {
                       </div>
                     </div>
                   ))}
+                  {asking && (
+                    <div className="qa-a qa-thinking">
+                      <ThinkingDots label="Reviewing case records…" />
+                    </div>
+                  )}
                 </div>
               )}
               <form

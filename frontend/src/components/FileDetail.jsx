@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Sparkles, Clock, CheckCircle2, Paperclip, Upload, Download, ArrowLeft, ShieldAlert, Database } from 'lucide-react';
-import { api, fileToUploadPayload, reason } from '../api';
+import { X, Sparkles, Clock, CheckCircle2, Paperclip, Upload, Download, ArrowLeft, ShieldAlert, Database, UserCheck } from 'lucide-react';
+import { api, fileToUploadPayload, labels, reason } from '../api';
 import { Badge, ConfirmBar, Field } from './UI';
 import StaffCitizenPanel from './StaffCitizenPanel';
 import AiShowcase from './AiShowcase';
@@ -242,14 +242,25 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
         {message && <div className="success" role="status">{message}</div>}
 
         {!file ? (
-          <p>Loading file…</p>
+          <div className="drawer-skeleton" aria-label="Loading file">
+            <div className="skeleton-line lg" />
+            <div className="skeleton-line md" />
+            <div className="skeleton-block" />
+            <div className="skeleton-block" />
+          </div>
         ) : (
-          <>
+          <div className="drawer-content-enter">
             <h2>{file.id}</h2>
             <p>{file.title}</p>
             <div className="drawer-header-badges">
               <Badge value={file.analysis.status} />
               {file.escalated && <Badge value="Escalated" />}
+              {file.single_handler_completion && <Badge value="Single-official review" />}
+              {file.completed_by && (
+                <span className="count">
+                  {file.status === 'Rejected' ? 'Rejected' : 'Completed'} by {file.completed_by.name}
+                </span>
+              )}
               {file.last_decision && <span className="count">Decision: {file.last_decision}</span>}
               {file.documents?.length > 0 && (
                 <span className="count"><Paperclip size={12} /> {file.documents.length} attachment{file.documents.length > 1 ? 's' : ''}</span>
@@ -257,41 +268,57 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
             </div>
 
             <div className="stepper">
-              {config.stages.map((s, i) => (
-                <div key={s} className={i <= stageIdx ? 'done' : ''}>
-                  <span>{i < stageIdx ? '✓' : i + 1}</span>
-                  <small>{s}</small>
-                </div>
-              ))}
+              {config.stages.map((s, i) => {
+                const cls = i < stageIdx ? 'done' : i === stageIdx ? 'done current' : '';
+                return (
+                  <div key={s} className={cls}>
+                    <span>{i < stageIdx ? '✓' : i + 1}</span>
+                    <small>{s}</small>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="diagnosis-compact">
               <div className="diagnosis-compact-top">
                 <div>
-                  <small className="eyebrow">DIAGNOSIS &amp; PRIORITY</small>
+                  <small className="eyebrow">WHY IT MAY BE DELAYED</small>
                   <b className="capitalize" style={{ display: 'block', marginTop: 2 }}>
-                    {reason(file.analysis.delay_reason)} ({Math.round(file.analysis.confidence * 100)}% confidence)
+                    {reason(file.analysis.delay_reason)} · {Math.round(file.analysis.confidence * 100)}% match
                   </b>
                 </div>
                 {file.recommendation_dismissed ? (
-                  <span className="count">Recommendation dismissed</span>
+                  <span className="count">Suggestion dismissed</span>
                 ) : (
                   <span className="pill">
-                    <CheckCircle2 size={14} /> Recommended: {file.analysis.recommended_action}
+                    <CheckCircle2 size={14} /> Suggested action: {file.analysis.recommended_action}
                   </span>
                 )}
               </div>
               <div className="diagnosis-metrics">
-                <span>Dwell: <strong>{file.analysis.dwell_hours}h / {file.analysis.sla_hours}h SLA</strong></span>
-                <span>Priority: <strong>{file.analysis.priority_score}/100</strong></span>
-                <span>Dependency: <strong>{file.analysis.blocking_department || 'None'}</strong></span>
-                <span>Sources: <strong>{(file.analysis.evidence_sources || []).join(', ')}</strong></span>
+                <span>Time in stage: <strong>{file.analysis.dwell_hours}h (limit: {file.analysis.sla_hours}h)</strong></span>
+                <span>Urgency score: <strong>{file.analysis.priority_score} / 100</strong></span>
+                <span>Waiting on: <strong>{file.analysis.blocking_department || 'None'}</strong></span>
+                <span>Checked: <strong>{(file.analysis.evidence_sources || []).join(', ')}</strong></span>
               </div>
               <details style={{ margin: 0 }}>
-                <summary>Score breakdown &amp; explanation</summary>
+                <summary>Why this score?</summary>
                 <p style={{ margin: '6px 0 0' }}>{file.analysis.explanation}</p>
-                <p style={{ margin: '4px 0 0' }}>
-                  Factors: {Object.entries(file.analysis.score_factors).map(([k, v]) => `${k}: ${v}`).join(' + ')} (capped at 100).
+                <p style={{ margin: '6px 0 0' }}>
+                  Score breakdown:{' '}
+                  {(() => {
+                    const labels = {
+                      sla: 'Time overdue',
+                      impact: 'Public impact',
+                      anomaly: 'Unusual delay',
+                      stage: 'Key stage',
+                      reason_urgency: 'Delay type',
+                    };
+                    const parts = Object.entries(file.analysis.score_factors || {})
+                      .filter(([, v]) => v > 0)
+                      .map(([k, v]) => `${labels[k] || k} (+${v})`);
+                    return parts.length ? parts.join(' · ') : 'No delay points added yet';
+                  })()}
                 </p>
               </details>
             </div>
@@ -327,7 +354,7 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
             </div>
 
             {tab === 'workflow' && (
-              <>
+              <div className="tab-panel-enter" key="workflow">
                 <StaffCitizenPanel
                   file={file}
                   user={user}
@@ -380,44 +407,59 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
                       <div className="sub-action-box" style={{ marginBottom: 14 }}>
                         <h4>1. Record officer decision</h4>
                         <Field label="Decision">
-                          <select value={action} onChange={e => setAction(e.target.value)}>
+                          <select
+                            value={action}
+                            onChange={e => {
+                              const next = e.target.value;
+                              setAction(next);
+                              if (next !== 'Reject' && confirmMode === 'reject') setConfirmMode(null);
+                            }}
+                          >
                             {['Follow up', 'Request information', 'Review', 'Escalate', 'Dismiss recommendation'].map(a => (
-                              <option key={a}>{a}</option>
+                              <option key={a} value={a}>{a}</option>
                             ))}
+                            <option value="Reject">Reject file (close permanently)</option>
                           </select>
                         </Field>
-                        <Field label="Decision rationale (min 5 characters)">
+                        <Field label={action === 'Reject' ? 'Rejection reason (min 5 characters)' : 'Decision rationale (min 5 characters)'}>
                           <textarea
                             value={decisionNote}
                             onChange={e => setDecisionNote(e.target.value)}
-                            placeholder="Explain your administrative decision or rejection reason…"
+                            placeholder={
+                              action === 'Reject'
+                                ? 'Explain why this file is being permanently rejected…'
+                                : 'Explain your administrative decision…'
+                            }
                             style={{ minHeight: 70 }}
                           />
                         </Field>
                         {decisionNote.trim().length > 0 && decisionNote.trim().length < 5 && (
                           <span className="hint-text warn">
-                            Decision rationale requires at least 5 characters ({decisionNote.trim().length}/5).
+                            {action === 'Reject' ? 'Rejection reason' : 'Decision rationale'} requires at least 5 characters ({decisionNote.trim().length}/5).
                           </span>
                         )}
                         <div className="button-row">
-                          <button
-                            type="button"
-                            className="primary"
-                            disabled={busy || decisionNote.trim().length < 5}
-                            onClick={saveDecision}
-                          >
-                            Confirm decision
-                          </button>
-                          <button
-                            type="button"
-                            className="danger-btn"
-                            disabled={busy || decisionNote.trim().length < 5}
-                            onClick={() => setConfirmMode('reject')}
-                          >
-                            <ShieldAlert size={15} /> Reject file
-                          </button>
+                          {action === 'Reject' ? (
+                            <button
+                              type="button"
+                              className="danger-btn"
+                              disabled={busy || decisionNote.trim().length < 5}
+                              onClick={() => setConfirmMode('reject')}
+                            >
+                              <ShieldAlert size={15} /> Reject file
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={busy || decisionNote.trim().length < 5}
+                              onClick={saveDecision}
+                            >
+                              Confirm decision
+                            </button>
+                          )}
                         </div>
-                        {confirmMode === 'reject' && (
+                        {action === 'Reject' && confirmMode === 'reject' && (
                           <ConfirmBar
                             danger
                             title="Confirm permanent file rejection"
@@ -456,41 +498,52 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
 
                       <div className="sub-action-box">
                         <h4>{user.role === 'officer' ? '3. Advance or return stage' : '2. Advance or return stage'}</h4>
-                        <Field label="Handoff note (min 3 characters)">
-                          <textarea
-                            value={moveNote}
-                            onChange={e => setMoveNote(e.target.value)}
-                            placeholder="Explain why the file is advancing or returning…"
-                            style={{ minHeight: 72 }}
-                          />
-                        </Field>
-                        {moveNote.trim().length > 0 && moveNote.trim().length < 3 && (
-                          <span className="hint-text warn">Requires at least 3 characters ({moveNote.trim().length}/3).</span>
+                        {canMoveForward || canSendBack ? (
+                          <>
+                            <Field label="Handoff note (min 3 characters)">
+                              <textarea
+                                value={moveNote}
+                                onChange={e => setMoveNote(e.target.value)}
+                                placeholder="Explain why the file is advancing or returning…"
+                                style={{ minHeight: 72 }}
+                              />
+                            </Field>
+                            {moveNote.trim().length > 0 && moveNote.trim().length < 3 && (
+                              <span className="hint-text warn">Requires at least 3 characters ({moveNote.trim().length}/3).</span>
+                            )}
+                            <div className="button-row">
+                              {canMoveForward && (
+                                <button
+                                  type="button"
+                                  className="primary"
+                                  disabled={busy || moveNote.trim().length < 3}
+                                  onClick={() => {
+                                    if (nextStage === 'Resolution') setConfirmMode('resolve');
+                                    else moveStage(nextStage);
+                                  }}
+                                >
+                                  Move to {nextStage}
+                                </button>
+                              )}
+                              {canSendBack && (
+                                <button
+                                  type="button"
+                                  disabled={busy || moveNote.trim().length < 3}
+                                  onClick={() => moveStage(prevStage)}
+                                >
+                                  <ArrowLeft size={14} /> Return to {prevStage}
+                                </button>
+                              )}
+                            </div>
+                            {!canMoveForward && nextStage === 'Officer Approval' && (
+                              <span className="hint-text">Only a Section Officer can move a file to Officer Approval.</span>
+                            )}
+                          </>
+                        ) : (
+                          <p className="muted" style={{ margin: 0 }}>
+                            This file is currently in <b>{file.stage}</b>. Only a Section Officer can advance, return, or complete files at this stage.
+                          </p>
                         )}
-                        <div className="button-row">
-                          {canMoveForward && (
-                            <button
-                              type="button"
-                              className="primary"
-                              disabled={busy || moveNote.trim().length < 3}
-                              onClick={() => {
-                                if (nextStage === 'Resolution') setConfirmMode('resolve');
-                                else moveStage(nextStage);
-                              }}
-                            >
-                              Move to {nextStage}
-                            </button>
-                          )}
-                          {canSendBack && (
-                            <button
-                              type="button"
-                              disabled={busy || moveNote.trim().length < 3}
-                              onClick={() => moveStage(prevStage)}
-                            >
-                              <ArrowLeft size={14} /> Return to {prevStage}
-                            </button>
-                          )}
-                        </div>
                       </div>
                     </div>
 
@@ -512,11 +565,11 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
                       : 'Read-only monitoring view.'}
                   </p>
                 )}
-              </>
+              </div>
             )}
 
             {tab === 'copilot' && (
-              <>
+              <div className="tab-panel-enter" key="copilot">
                 <AiShowcase file={file} />
                 <section className="action-form" style={{ marginTop: 18 }}>
                   <div className="drawer-header-badges" style={{ justifyContent: 'space-between', marginTop: 0, marginBottom: 10 }}>
@@ -579,16 +632,42 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
                 ) : (
                   <p className="muted">No attachments uploaded to this file yet.</p>
                 )}
-              </>
+              </div>
             )}
 
             {tab === 'history' && (
-              <>
+              <div className="tab-panel-enter" key="history">
+                {file.handlers?.length > 0 && (
+                  <div className={`oversight-strip${file.single_handler_completion ? ' warn' : ''}`}>
+                    <div className="oversight-head">
+                      <UserCheck size={15} />
+                      <span>Officials involved ({file.handlers.length})</span>
+                    </div>
+                    <div className="oversight-pills">
+                      {file.handlers.map((h, i) => (
+                        <span key={i} className="count">
+                          {h.name} · {labels[h.role] || h.role}
+                        </span>
+                      ))}
+                    </div>
+                    {file.single_handler_completion && (
+                      <small className="oversight-note">
+                        All recorded stages on this file were moved by one official without a separate verifier.
+                      </small>
+                    )}
+                  </div>
+                )}
+
                 <h3><Clock size={17} /> Movement history</h3>
                 <div className="timeline">
                   {file.movements.map((m, i) => (
-                    <div key={i}>
+                    <div key={i} style={{ '--row-i': i }}>
                       <b>{m.from_stage ? m.from_stage + ' → ' : ''}{m.to_stage}</b>
+                      {m.actor_name && (
+                        <span className="actor-tag">
+                          {m.actor_name} · {labels[m.actor_role] || m.actor_role}
+                        </span>
+                      )}
                       {m.note && <p style={{ margin: '2px 0', fontSize: 12.5 }}>{m.note}</p>}
                       <small>{new Date(m.entered_at).toLocaleString()}</small>
                     </div>
@@ -597,10 +676,13 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
 
                 <h3>Internal remarks</h3>
                 {file.remarks.length ? (
-                  file.remarks.map(r => (
-                    <div className="log-entry" key={r.id}>
+                  file.remarks.map((r, i) => (
+                    <div className="log-entry" style={{ '--row-i': i }} key={r.id}>
                       <p>{r.text}</p>
-                      <small>{new Date(r.created_at).toLocaleString()}</small>
+                      <small>
+                        {r.author_name ? `${r.author_name} (${labels[r.author_role] || r.author_role}) · ` : ''}
+                        {new Date(r.created_at).toLocaleString()}
+                      </small>
                     </div>
                   ))
                 ) : (
@@ -610,18 +692,21 @@ export default function FileDetail({ id, user, config, onClose, onChange }) {
                 <h3>Officer decisions</h3>
                 {file.actions.length ? (
                   file.actions.map((a, i) => (
-                    <div className="log-entry" key={i}>
+                    <div className="log-entry" style={{ '--row-i': i }} key={i}>
                       <b>{a.officer_decision}</b>
                       <p>{a.note}</p>
-                      <small>{new Date(a.created_at).toLocaleString()}</small>
+                      <small>
+                        {a.actor_name ? `${a.actor_name} (${labels[a.actor_role] || a.actor_role}) · ` : ''}
+                        {new Date(a.created_at).toLocaleString()}
+                      </small>
                     </div>
                   ))
                 ) : (
                   <p className="muted">No officer decisions recorded.</p>
                 )}
-              </>
+              </div>
             )}
-          </>
+          </div>
         )}
       </aside>
     </div>

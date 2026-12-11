@@ -137,9 +137,9 @@ export default function FileTable({
               <th></th>
             </tr>
           </thead>
-          <tbody>
-            {pageRows.map(f => (
-              <tr key={f.id}>
+          <tbody key={`${safePage}-${sortBy}-${sortDir}-${status}-${stageFilter}-${deptFilter}`}>
+            {pageRows.map((f, idx) => (
+              <tr key={f.id} className="row-enter" style={{ '--row-i': idx }}>
                 <td>
                   <button className="file-link" onClick={() => onSelect(f.id)}>
                     <FileText size={16} />{f.id}
@@ -171,7 +171,12 @@ export default function FileTable({
                 </td>
                 <td>
                   <b className={f.analysis.priority_score >= 70 ? 'score high' : 'score'}>{f.analysis.priority_score}</b>
-                  <span className="score-track"><i style={{ width: f.analysis.priority_score + '%' }} /></span>
+                  <span className="score-track">
+                    <i
+                      className={f.analysis.priority_score >= 70 ? 'high' : f.analysis.priority_score >= 45 ? 'mid' : 'low'}
+                      style={{ '--target-w': f.analysis.priority_score + '%' }}
+                    />
+                  </span>
                 </td>
                 <td><Badge value={f.analysis.status} /></td>
                 <td><button className="text-button" onClick={() => onSelect(f.id)}>View</button></td>

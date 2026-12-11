@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Upload, Plus, FileCheck, Files } from 'lucide-react';
+import { Plus, FileCheck, Files, CheckCircle2 } from 'lucide-react';
 import { api } from '../api';
-import { ConfirmBar, Field, Stat } from '../components/UI';
+import { Field, Stat } from '../components/UI';
 import { SubmissionForm, Receipt } from '../components/CitizenServices';
 import FileTable from '../components/FileTable';
 
@@ -16,7 +16,6 @@ export default function Clerk({ files, user, config, onSelect, onChange, view })
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingImport, setPendingImport] = useState(null); // { filename, records }
 
   async function submit(e) {
     e.preventDefault();
@@ -50,46 +49,6 @@ export default function Clerk({ files, user, config, onSelect, onChange, view })
     }
   }
 
-  async function prepareImport(e) {
-    const input = e.target;
-    const f = input.files?.[0];
-    if (!f) return;
-    setError('');
-    setMessage('');
-    setPendingImport(null);
-    try {
-      const parsed = JSON.parse(await f.text());
-      if (!Array.isArray(parsed) || !parsed.length) {
-        throw new Error('JSON file must contain a non-empty array of file records.');
-      }
-      if (parsed.length > 500) {
-        throw new Error('Import limit is 500 records per batch.');
-      }
-      setPendingImport({ filename: f.name, records: parsed });
-    } catch (err) {
-      setError(err.message || 'Unable to parse JSON import file.');
-    } finally {
-      input.value = '';
-    }
-  }
-
-  async function confirmImport() {
-    if (!pendingImport) return;
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      const result = await api('/import', { method: 'POST', body: pendingImport.records });
-      setMessage(`${result.imported} files imported from "${pendingImport.filename}" and analysed.`);
-      setPendingImport(null);
-      await onChange();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (view === 'assisted') {
     return receipt ? (
       <Receipt record={receipt} onDone={() => setReceipt(null)} />
@@ -111,7 +70,7 @@ export default function Clerk({ files, user, config, onSelect, onChange, view })
       <div className="stats three">
         <Stat label="Department register" value={files.length} description="All recorded files" icon={Files} tone="teal" />
         <Stat label="In processing" value={files.filter(f => f.status === 'Active').length} description="Keep movements up to date" icon={FileCheck} tone="info" />
-        <Stat label="Intake channel" value="JSON / Form" description="Validated, transactional imports" icon={Upload} tone="indigo" />
+        <Stat label="Completed" value={files.filter(f => f.status !== 'Active').length} description="Resolved or rejected" icon={CheckCircle2} tone="success" />
       </div>
 
       {view === 'intake' && (
@@ -157,36 +116,9 @@ export default function Clerk({ files, user, config, onSelect, onChange, view })
             </div>
             <div className="button-row span-two">
               <button className="primary" disabled={busy}>Register and analyse</button>
-              <label className="upload-button">
-                <Upload size={16} /> Import JSON
-                <input type="file" accept=".json" onChange={prepareImport} disabled={busy} />
-              </label>
             </div>
           </form>
 
-          {pendingImport && (
-            <div className="preview-panel">
-              <b>Preview JSON import: {pendingImport.filename} ({pendingImport.records.length} record{pendingImport.records.length > 1 ? 's' : ''})</b>
-              <ul>
-                {pendingImport.records.slice(0, 5).map((r, i) => (
-                  <li key={i}>
-                    <b>{r.id || '(missing ID)'}</b> — {r.title || '(missing title)'} · Stage: {r.stage || 'Submission'}
-                  </li>
-                ))}
-                {pendingImport.records.length > 5 && <li>…and {pendingImport.records.length - 5} more records</li>}
-              </ul>
-              <ConfirmBar
-                title="Confirm transactional JSON import"
-                detail={`Import ${pendingImport.records.length} file record(s) into the register? Duplicates or invalid records will cancel the entire batch.`}
-                confirmLabel={`Import ${pendingImport.records.length} files`}
-                busy={busy}
-                onConfirm={confirmImport}
-                onCancel={() => setPendingImport(null)}
-              />
-            </div>
-          )}
-
-          <p className="muted">Imports accept an array of file records. See data/sample-import.json for the format. Duplicate IDs are rejected.</p>
           {error && <div className="error" role="alert">{error}</div>}
           {message && <div className="success" role="status">{message}</div>}
         </section>

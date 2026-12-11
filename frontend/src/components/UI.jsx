@@ -1,4 +1,61 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+function AnimatedValue({ value }) {
+  const str = String(value ?? '');
+  const match = str.match(/^(\d+)(%?)$/);
+  const target = match ? Number(match[1]) : null;
+  const suffix = match ? match[2] : '';
+
+  const [display, setDisplay] = useState(target ?? str);
+  const prevTargetRef = useRef(0);
+
+  useEffect(() => {
+    if (target === null) {
+      setDisplay(str);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion) {
+      prevTargetRef.current = target;
+      setDisplay(target);
+      return;
+    }
+
+    const start = prevTargetRef.current;
+    if (start === target) {
+      setDisplay(target);
+      return;
+    }
+
+    let frameId;
+    const duration = 520;
+    const startTime = performance.now();
+
+    function tick(now) {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      // Ease out cubic for a snappy deceleration
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const current = Math.round(start + (target - start) * eased);
+      setDisplay(current);
+      if (progress < 1) {
+        frameId = requestAnimationFrame(tick);
+      } else {
+        prevTargetRef.current = target;
+      }
+    }
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [target, str]);
+
+  if (target === null) return str;
+  return `${display}${suffix}`;
+}
 
 export function Badge({ value }) {
   const slug = String(value || 'unknown')
@@ -19,8 +76,25 @@ export function Stat({ label, value, description, icon: Icon, tone = 'teal' }) {
           </span>
         )}
       </div>
-      <strong>{value}</strong>
+      <strong><AnimatedValue value={value} /></strong>
       <small>{description}</small>
+    </div>
+  );
+}
+
+export function AiScanBar({ label = 'Analyzing…' }) {
+  return (
+    <div className="ai-scan-bar" role="status" aria-live="polite" aria-label={label}>
+      <span className="ai-scan-track" />
+    </div>
+  );
+}
+
+export function ThinkingDots({ label = 'Thinking…' }) {
+  return (
+    <div className="thinking-dots" role="status" aria-label={label}>
+      <span /><span /><span />
+      <small>{label}</small>
     </div>
   );
 }

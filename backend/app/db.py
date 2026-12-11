@@ -14,8 +14,12 @@ def normalize_database_url(url):
     return url
 
 database_url = normalize_database_url(os.getenv('DATABASE_URL', f'sqlite:///{ROOT / "data" / "fileflow.db"}'))
-connect_args = {'check_same_thread': False} if database_url.startswith('sqlite:') else {}
-engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
+is_sqlite = database_url.startswith('sqlite:')
+connect_args = {'check_same_thread': False} if is_sqlite else {}
+engine_kwargs = {'connect_args': connect_args, 'pool_pre_ping': True}
+if not is_sqlite:
+    engine_kwargs['pool_recycle'] = 240
+engine = create_engine(database_url, **engine_kwargs)
 @event.listens_for(engine, 'connect')
 def foreign_keys(connection, _):
     if engine.dialect.name == 'sqlite':

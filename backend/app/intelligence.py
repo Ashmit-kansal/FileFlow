@@ -263,8 +263,20 @@ def analyze(file, remark, sla, title='', submission_text='', document_text='', e
         )
     )
 
-    sources = evidence_sources or (['Latest staff remark'] if remark else ['Stage SLA metrics'])
+    sources = evidence_sources or (['Latest staff remark'] if remark else ['Stage time records'])
     source_summary = ', '.join(sources)
+
+    if ratio >= 1:
+        time_note = f'This file has been in {file.stage} for {dwell:.1f} hours, past the {sla.max_hours:g}-hour limit'
+    elif dwell >= sla.warning_hours:
+        time_note = f'This file has been in {file.stage} for {dwell:.1f} hours and is nearing the {sla.max_hours:g}-hour limit'
+    else:
+        time_note = f'This file has spent {dwell:.1f} hours in {file.stage} (limit: {sla.max_hours:g} hours)'
+
+    if anomaly:
+        time_note += ' — taking much longer than usual for this stage.'
+    else:
+        time_note += '.'
 
     return dict(
         dwell_hours=round(dwell, 1),
@@ -279,11 +291,7 @@ def analyze(file, remark, sla, title='', submission_text='', document_text='', e
         stage_percentile=percentile,
         evidence_sources=sources,
         recommended_action=ACTIONS[reason],
-        explanation=(
-            f'{dwell:.1f}h in {file.stage} (SLA: {sla.max_hours:g}h; {percentile}th percentile vs stage baseline). '
-            + ('Unusual duration detected by stage baseline model. ' if anomaly else '')
-            + f'Inferred from {source_summary}; officer verification required.'
-        ),
+        explanation=f'{time_note} Based on {source_summary}; please confirm before taking action.',
         model='TF-IDF + Logistic Regression / Stage Isolation Forest',
         score_factors={
             'sla': sla_factor,

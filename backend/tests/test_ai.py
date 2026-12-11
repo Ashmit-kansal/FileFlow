@@ -48,6 +48,10 @@ def test_ai_brief_ask_draft_and_triage_local_hybrid(client):
     assert triage.status_code == 200
     triage_data = triage.json()
     assert triage_data['headline'] and len(triage_data['top_cases']) <= 3
+    assert isinstance(triage_data['clusters'], list) and len(triage_data['clusters']) >= 1
+    assert isinstance(triage_data['stage_hotspots'], list) and len(triage_data['stage_hotspots']) >= 1
+    assert isinstance(triage_data['blockers'], list)
+    assert triage_data['recommended_focus']
 
 
 def test_admin_ai_config_and_llm_fallback(client):
@@ -81,3 +85,40 @@ def test_admin_ai_config_and_llm_fallback(client):
     finally:
         ai_config.provider = original_provider
         ai_config.gemini_api_key = original_key
+
+
+def test_auto_mode_fails_over_from_gemini_to_openai(client):
+    original_provider = ai_config.provider
+    original_gemini = ai_config.gemini_api_key
+    original_openai = ai_config.openai_api_key
+    try:
+        ai_config.provider = 'auto'
+        ai_config.gemini_api_key = 'gemini-test-key'
+        ai_config.openai_api_key = 'groq-test-key'
+        login(client, 'officer')
+
+        class _OkResp:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {'choices': [{'message': {'content': 'Concise Groq failover answer.'}}]}
+
+        calls = []
+
+        async def fake_post(self, url, **kwargs):
+            calls.append(url)
+            if 'generativelanguage.googleapis.com' in url:
+                raise RuntimeError('gemini 503')
+            return _OkResp()
+
+        with patch('backend.app.ai_assistant.httpx.AsyncClient.post', new=fake_post):
+            res = client.post('/api/files/GOV-2026-0001/ai-ask', json={'question': 'Why is this delayed?'})
+            assert res.status_code == 200
+            assert res.json()['provider'] == 'openai'
+            assert res.json()['answer'] == 'Concise Groq failover answer.'
+            assert len(calls) == 2
+    finally:
+        ai_config.provider = original_provider
+        ai_config.gemini_api_key = original_gemini
+        ai_config.openai_api_key = original_openai

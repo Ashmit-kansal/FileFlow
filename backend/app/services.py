@@ -4,7 +4,7 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select
+from sqlalchemy import select, text
 from .models import *
 from .intelligence import analyze
 from .security import hash_password
@@ -437,4 +437,9 @@ def seed(db):
     db.flush()
     for file in seeded_files:
         refresh(db, file)
+    if db.bind and db.bind.dialect.name == 'postgresql':
+        for tbl in ('departments', 'users'):
+            db.execute(
+                text(f"SELECT setval(pg_get_serial_sequence('{tbl}', 'id'), COALESCE((SELECT MAX(id) FROM {tbl}), 1), true)")
+            )
     db.commit()

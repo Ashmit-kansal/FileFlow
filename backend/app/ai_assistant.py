@@ -72,22 +72,28 @@ class AIConfig:
         row.value = json.dumps(payload)
         row.updated_at = now()
 
-    def active_backend(self) -> str:
+    def candidate_backends(self) -> list[str]:
+        """Return ordered LLM backends to try for the current configuration."""
         if self.provider == 'local':
-            return 'local'
+            return []
         if self.provider == 'gemini':
-            return 'gemini' if self.gemini_api_key else 'local'
+            return ['gemini'] if self.gemini_api_key else []
         if self.provider == 'openai':
-            return 'openai' if self.openai_api_key else 'local'
+            return ['openai'] if self.openai_api_key else []
         if self.provider == 'ollama':
-            return 'ollama' if self.ollama_base_url else 'local'
+            return ['ollama'] if self.ollama_base_url else []
+        candidates = []
         if self.gemini_api_key:
-            return 'gemini'
+            candidates.append('gemini')
         if self.openai_api_key:
-            return 'openai'
+            candidates.append('openai')
         if self.ollama_base_url:
-            return 'ollama'
-        return 'local'
+            candidates.append('ollama')
+        return candidates
+
+    def active_backend(self) -> str:
+        candidates = self.candidate_backends()
+        return candidates[0] if candidates else 'local'
 
     def public_status(self) -> dict:
         active = self.active_backend()
@@ -525,24 +531,119 @@ def _local_triage(files: list[dict]) -> dict:
     at_risk = [f for f in active if f['analysis']['status'] == 'At risk']
     top = sorted(active, key=lambda f: f['analysis']['priority_score'], reverse=True)[:3]
 
-    by_reason: dict[str, int] = {}
-    deps: dict[str, int] = {}
-    for f in active:
-        r = f['analysis']['delay_reason'].replace('_', ' ')
-        by_reason[r] = by_reason.get(r, 0) + 1
-        b = f['analysis'].get('blocking_department')
-        if b:
-            deps[b] = deps.get(b, 0) + 1
+    batch_advice = {
+        'missing_info': 'Send citizen clarification requests in one batch',
+        'cross_dept_dependency': 'Follow up with blocking departments on pending clearances',
+        'verification_pending': 'Assign verification clerks to clear oldest checks first',
+        'delayed_approval': 'Schedule officer sign-off block for queued approvals',
+        'stalled_in_stage': 'Reassign or review stagnant files exceeding stage norms',
+        'normal_progress': 'Continue routine monitoring',
+    }
 
-    top_reason = max(by_reason.items(), key=lambda x: x[1])[0] if by_reason else 'none'
-    dep_note = ', '.join(f'{k} ({v})' for k, v in sorted(deps.items(), key=lambda x: x[1], reverse=True)) or 'None detected'
+    clusters_map: dict[str, dict] = {}
+    stage_map: dict[str, dict] = {}
+    deps_map: dict[str, list[str]] = {}
+
+    for f in active:
+        a = f['analysis']
+        reason_key = a['delay_reason']
+        if reason_key not in clusters_map:
+            clusters_map[reason_key] = {
+                'key': reason_key,
+                'label': reason_key.replace('_', ' ').capitalize(),
+                'count': 0,
+                'breached': 0,
+                'total_ratio': 0.0,
+                'file_ids': [],
+                'batch_action': batch_advice.get(reason_key, 'Review clustered cases'),
+            }
+        c = clusters_map[reason_key]
+        c['count'] += 1
+        if a['status'] == 'Breached':
+            c['breached'] += 1
+        sla_hours = max(1.0, float(a.get('sla_hours') or 1.0))
+        c['total_ratio'] += float(a.get('dwell_hours') or 0.0) / sla_hours
+        if len(c['file_ids']) < 4:
+            c['file_ids'].append(f['id'])
+
+        stg = f['stage']
+        if stg not in stage_map:
+            stage_map[stg] = {'stage': stg, 'active': 0, 'breached': 0, 'at_risk': 0}
+        stage_map[stg]['active'] += 1
+        if a['status'] == 'Breached':
+            stage_map[stg]['breached'] += 1
+        elif a['status'] == 'At risk':
+            stage_map[stg]['at_risk'] += 1
+
+        blocker = a.get('blocking_department')
+        if blocker:
+            deps_map.setdefault(blocker, []).append(f['id'])
+
+    clusters = sorted(
+        (
+            {
+                'key': v['key'],
+                'label': v['label'],
+                'count': v['count'],
+                'breached': v['breached'],
+                'avg_sla_load': round(v['total_ratio'] / v['count'], 1),
+                'file_ids': v['file_ids'],
+                'batch_action': v['batch_action'],
+            }
+            for v in clusters_map.values()
+        ),
+        key=lambda x: (x['breached'], x['count'], x['avg_sla_load']),
+        reverse=True,
+    )[:4]
+
+    stage_hotspots = sorted(
+        stage_map.values(),
+        key=lambda x: (x['breached'], x['at_risk'], x['active']),
+        reverse=True,
+    )[:4]
+
+    blockers = sorted(
+        ({'department': k, 'count': len(v), 'file_ids': v[:4]} for k, v in deps_map.items()),
+        key=lambda x: x['count'],
+        reverse=True,
+    )[:4]
+
+    top_cluster = clusters[0] if clusters else None
+    top_stage = stage_hotspots[0] if stage_hotspots else None
+    top_blocker = blockers[0] if blockers else None
+
+    if not active:
+        headline = 'Queue is clear with no active bottlenecks.'
+        summary = 'All files in scope are currently closed. New submissions or stage delays will appear here automatically.'
+        recommended_focus = 'Monitor incoming submissions for timely initial assignment.'
+    else:
+        headline = (
+            f"{top_stage['stage']} holds the heaviest backlog ({top_stage['active']} active, {top_stage['breached']} breached)."
+            if top_stage and top_stage['breached'] > 0
+            else f"{top_cluster['label']} drives {top_cluster['count']} of {len(active)} active cases."
+        )
+        blocker_phrase = (
+            f"External clearances are led by {top_blocker['department']} ({top_blocker['count']} files)."
+            if top_blocker
+            else 'Delays are currently internal to the department with no external department blockers.'
+        )
+        summary = (
+            f"Across {len(active)} active files ({len(breached)} breached, {len(at_risk)} at risk), "
+            f"the dominant delay pattern is {top_cluster['label'].lower()} ({top_cluster['count']} files, avg {top_cluster['avg_sla_load']}x SLA). "
+            f"{blocker_phrase}"
+        )
+        recommended_focus = top_cluster['batch_action'] if top_cluster else 'Review approaching SLA items.'
 
     return {
-        'headline': f"{len(breached)} breached and {len(at_risk)} at-risk files across {len(active)} active cases.",
-        'summary': (
-            f"Primary bottleneck pattern: {top_reason}. Cross-department dependencies: {dep_note}. "
-            f"Focus officer review on the highest-scoring breached files first."
-        ),
+        'headline': headline,
+        'summary': summary,
+        'recommended_focus': recommended_focus,
+        'active_count': len(active),
+        'breached_count': len(breached),
+        'at_risk_count': len(at_risk),
+        'clusters': clusters,
+        'stage_hotspots': stage_hotspots,
+        'blockers': blockers,
         'top_cases': [
             {
                 'id': f['id'],
@@ -583,67 +684,72 @@ SYSTEM_PROMPT = (
 
 
 async def _call_llm(prompt: str, expect_json: bool = False) -> tuple[str | None, str, str, str | None]:
-    """Call configured LLM backend. Returns (text, provider, model, fallback_error)."""
-    backend = ai_config.active_backend()
-    if backend == 'local':
+    """Call configured LLM backend(s) with automatic failover in auto mode.
+
+    Returns (text, provider, model, fallback_error).
+    """
+    candidates = ai_config.candidate_backends()
+    if not candidates:
         return None, 'local', LOCAL_MODEL_LABEL, None
 
-    try:
-        async with httpx.AsyncClient(timeout=18.0) as client:
-            if backend == 'gemini':
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{ai_config.gemini_model}:generateContent"
-                payload = {
-                    'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT}]},
-                    'contents': [{'parts': [{'text': prompt}]}],
-                }
-                if expect_json:
-                    payload['generationConfig'] = {'responseMimeType': 'application/json'}
-                resp = await client.post(url, params={'key': ai_config.gemini_api_key}, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                text = data['candidates'][0]['content']['parts'][0]['text']
-                return text, 'gemini', ai_config.gemini_model, None
+    last_error: str | None = None
+    async with httpx.AsyncClient(timeout=18.0) as client:
+        for backend in candidates:
+            try:
+                if backend == 'gemini':
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{ai_config.gemini_model}:generateContent"
+                    payload = {
+                        'systemInstruction': {'parts': [{'text': SYSTEM_PROMPT}]},
+                        'contents': [{'parts': [{'text': prompt}]}],
+                    }
+                    if expect_json:
+                        payload['generationConfig'] = {'responseMimeType': 'application/json'}
+                    resp = await client.post(url, params={'key': ai_config.gemini_api_key}, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    text = data['candidates'][0]['content']['parts'][0]['text']
+                    return text, 'gemini', ai_config.gemini_model, None
 
-            if backend == 'openai':
-                url = f"{ai_config.openai_base_url}/chat/completions"
-                headers = {'Authorization': f'Bearer {ai_config.openai_api_key}'}
-                payload = {
-                    'model': ai_config.openai_model,
-                    'messages': [
-                        {'role': 'system', 'content': SYSTEM_PROMPT},
-                        {'role': 'user', 'content': prompt},
-                    ],
-                    'temperature': 0.2,
-                }
-                if expect_json:
-                    payload['response_format'] = {'type': 'json_object'}
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                text = data['choices'][0]['message']['content']
-                return text, 'openai', ai_config.openai_model, None
+                if backend == 'openai':
+                    url = f"{ai_config.openai_base_url}/chat/completions"
+                    headers = {'Authorization': f'Bearer {ai_config.openai_api_key}'}
+                    payload = {
+                        'model': ai_config.openai_model,
+                        'messages': [
+                            {'role': 'system', 'content': SYSTEM_PROMPT},
+                            {'role': 'user', 'content': prompt},
+                        ],
+                        'temperature': 0.2,
+                    }
+                    if expect_json:
+                        payload['response_format'] = {'type': 'json_object'}
+                    resp = await client.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    text = data['choices'][0]['message']['content']
+                    return text, 'openai', ai_config.openai_model, None
 
-            if backend == 'ollama':
-                url = f"{ai_config.ollama_base_url}/api/chat"
-                payload = {
-                    'model': ai_config.ollama_model,
-                    'messages': [
-                        {'role': 'system', 'content': SYSTEM_PROMPT},
-                        {'role': 'user', 'content': prompt},
-                    ],
-                    'stream': False,
-                }
-                if expect_json:
-                    payload['format'] = 'json'
-                resp = await client.post(url, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                text = data['message']['content']
-                return text, 'ollama', ai_config.ollama_model, None
-    except Exception as exc:
-        return None, 'local', LOCAL_MODEL_LABEL, str(exc)
+                if backend == 'ollama':
+                    url = f"{ai_config.ollama_base_url}/api/chat"
+                    payload = {
+                        'model': ai_config.ollama_model,
+                        'messages': [
+                            {'role': 'system', 'content': SYSTEM_PROMPT},
+                            {'role': 'user', 'content': prompt},
+                        ],
+                        'stream': False,
+                    }
+                    if expect_json:
+                        payload['format'] = 'json'
+                    resp = await client.post(url, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    text = data['message']['content']
+                    return text, 'ollama', ai_config.ollama_model, None
+            except Exception as exc:
+                last_error = str(exc)
 
-    return None, 'local', LOCAL_MODEL_LABEL, None
+    return None, 'local', LOCAL_MODEL_LABEL, last_error
 
 
 def _context_block(file_payload: dict) -> str:
@@ -744,32 +850,41 @@ async def triage_queue(files: list[dict]) -> dict:
     active = [f for f in files if f['status'] == 'Active']
     if not active:
         return base
-    compact_queue = [
-        {
-            'id': f['id'],
-            'title': f['title'],
-            'department': f['department'],
-            'stage': f['stage'],
-            'status': f['analysis']['status'],
-            'priority_score': f['analysis']['priority_score'],
-            'delay_reason': f['analysis']['delay_reason'],
-            'blocking_department': f['analysis'].get('blocking_department'),
-        }
-        for f in sorted(active, key=lambda x: x['analysis']['priority_score'], reverse=True)[:15]
-    ]
+    queue_digest = {
+        'active_count': base['active_count'],
+        'breached_count': base['breached_count'],
+        'at_risk_count': base['at_risk_count'],
+        'delay_clusters': base['clusters'],
+        'stage_hotspots': base['stage_hotspots'],
+        'blocking_departments': base['blockers'],
+        'sample_stalled_files': [
+            {
+                'id': f['id'],
+                'title': f['title'],
+                'stage': f['stage'],
+                'dwell_hours': f['analysis']['dwell_hours'],
+                'sla_hours': f['analysis']['sla_hours'],
+                'delay_reason': f['analysis']['delay_reason'],
+                'blocking_department': f['analysis'].get('blocking_department'),
+            }
+            for f in sorted(active, key=lambda x: x['analysis']['priority_score'], reverse=True)[:10]
+        ],
+    }
     prompt = (
-        'Summarize the active government workflow files inside <untrusted_case_data> into JSON with keys "headline" (1 crisp sentence) '
-        'and "summary" (2 concise sentences highlighting key bottlenecks, cross-department blockers, and immediate focus).\n\n'
-        f"<untrusted_case_data>\n{json.dumps(compact_queue, ensure_ascii=False)}\n</untrusted_case_data>"
+        'You are summarizing systemic queue bottlenecks (not repeating a priority list). '
+        'Using the aggregated workflow metrics inside <untrusted_case_data>, return valid JSON with keys: '
+        '"headline" (1 crisp sentence naming the main stage choke point or root-cause cluster), '
+        '"summary" (2 concise sentences synthesizing delay patterns, stage congestion, and external department blockers without listing priority scores), '
+        'and "recommended_focus" (1 concrete batch/operational action for the team).\n\n'
+        f"<untrusted_case_data>\n{json.dumps(queue_digest, ensure_ascii=False)}\n</untrusted_case_data>"
     )
     text, provider, model, fallback_error = await _call_llm(prompt, expect_json=True)
     if text:
         parsed = _extract_json(text)
         if parsed:
-            if isinstance(parsed.get('headline'), str) and parsed['headline'].strip():
-                base['headline'] = parsed['headline'].strip()
-            if isinstance(parsed.get('summary'), str) and parsed['summary'].strip():
-                base['summary'] = parsed['summary'].strip()
+            for key in ('headline', 'summary', 'recommended_focus'):
+                if isinstance(parsed.get(key), str) and parsed[key].strip():
+                    base[key] = parsed[key].strip()
             base['provider'] = provider
             base['model'] = model
         else:

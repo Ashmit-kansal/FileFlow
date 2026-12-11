@@ -84,3 +84,25 @@ def test_approval_requires_officer(client):
  ('Awaiting officer signature for final approval','delayed_approval'),
  ('','unclassified'),('zqxwv 123','unclassified')])
 def test_nlp(text,expected): assert diagnose(text)[0]==expected
+
+
+def test_actor_attribution_and_single_handler_flag(client):
+    login(client, 'clerk')
+    assert client.post('/api/files', json=payload(id='GOV-2026-9101', stage='Submission')).status_code == 201
+    assert client.post('/api/files', json=payload(id='GOV-2026-9102', stage='Submission')).status_code == 201
+    # File 9102 has a clerk move first
+    assert client.post('/api/files/GOV-2026-9102/move', json={'stage': 'Verification', 'note': 'Clerk checked'}).status_code == 200
+
+    login(client, 'officer')
+    for stg in ('Verification', 'Department Review', 'Officer Approval', 'Resolution'):
+        assert client.post('/api/files/GOV-2026-9101/move', json={'stage': stg, 'note': f'Officer moved to {stg}'}).status_code == 200
+    d1 = client.get('/api/files/GOV-2026-9101').json()
+    assert d1['single_handler_completion'] is True
+    assert d1['completed_by']['role'] == 'officer'
+    assert d1['movements'][0]['actor_name'] and d1['movements'][0]['actor_role'] == 'officer'
+
+    for stg in ('Department Review', 'Officer Approval', 'Resolution'):
+        assert client.post('/api/files/GOV-2026-9102/move', json={'stage': stg, 'note': f'Officer moved to {stg}'}).status_code == 200
+    d2 = client.get('/api/files/GOV-2026-9102').json()
+    assert d2['single_handler_completion'] is False
+    assert {h['role'] for h in d2['handlers']} == {'clerk', 'officer'}

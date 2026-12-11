@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Layers, LayoutDashboard, ListTodo, Files, PlusCircle, ChartNoAxesCombined,
-  Download, Users, Settings, History, Bell, LogOut, RefreshCw, ShieldCheck, Sparkles, Bot
+  Download, Users, Settings, History, Bell, LogOut, RefreshCw, ShieldCheck, Sparkles
 } from 'lucide-react';
 import { api, labels } from './api';
 import Login from './pages/Login';
@@ -16,7 +16,7 @@ import { Badge, Empty } from './components/UI';
 const navs = {
   citizen: [['submissions', 'My submissions', Files], ['submit', 'New submission', PlusCircle], ['profile', 'My profile', Users], ['claim', 'Link a receipt', History]],
   officer: [['overview', 'Overview', LayoutDashboard], ['queue', 'Action queue', ListTodo], ['alerts', 'Live alerts', Bell]],
-  clerk: [['register', 'File register', Files], ['assisted', 'Citizen assistance', Users], ['intake', 'Register / import', PlusCircle], ['alerts', 'Live alerts', Bell]],
+  clerk: [['register', 'File register', Files], ['assisted', 'Citizen assistance', Users], ['intake', 'Register a file', PlusCircle], ['alerts', 'Live alerts', Bell]],
   monitor: [['analytics', 'Department analytics', ChartNoAxesCombined], ['reports', 'Compliance reports', Download], ['alerts', 'Live alerts', Bell]],
   admin: [['users', 'User management', Users], ['rules', 'SLA configuration', Settings], ['ai', 'AI provider', Sparkles], ['audit', 'Audit trail', History]],
 };
@@ -30,7 +30,7 @@ const titles = {
   overview: ['Your department, in focus', 'Understand bottlenecks. Prioritise the files that need you.'],
   queue: ['Turn insight into action', 'Review recommendations and record your next administrative step.'],
   register: ['Keep every file moving', 'A reliable record of your department’s workflow.'],
-  intake: ['Start with a complete record', 'Register individual files or import a structured JSON dataset.'],
+  intake: ['Start with a complete record', 'Register a new department file and start its tracking trail.'],
   analytics: ['The bigger picture', 'Monitor department backlogs, escalations and recurring delays.'],
   reports: ['Clear evidence. Better oversight.', 'Review and export the current compliance snapshot.'],
   alerts: ['Stay ahead of the delay', 'Active alerts clear automatically when file movement resumes.'],
@@ -47,7 +47,6 @@ export default function App() {
   const [files, setFiles] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [config, setConfig] = useState({ stages: [], departments: [] });
-  const [aiStatus, setAiStatus] = useState(null);
   const [error, setError] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
   const [selected, setSelected] = useState(null);
@@ -71,7 +70,6 @@ export default function App() {
       setFiles([]);
       setAlerts([]);
       setSelected(null);
-      setAiStatus(null);
       setSessionNotice('Your session has expired. Please sign in again.');
     };
     window.addEventListener('fileflow:unauthorized', onExpired);
@@ -83,16 +81,14 @@ export default function App() {
     setLoading(true);
     try {
       const needFiles = user.role !== 'admin';
-      const [f, a, c, ai] = await Promise.all([
+      const [f, a, c] = await Promise.all([
         user.role === 'citizen' ? api('/citizen/submissions') : needFiles ? api('/files') : Promise.resolve([]),
         user.role === 'citizen' || !needFiles ? Promise.resolve([]) : api('/alerts'),
         api('/config'),
-        user.role === 'citizen' ? Promise.resolve(null) : api('/ai/status').catch(() => null),
       ]);
       setFiles(f);
       setAlerts(a);
       setConfig(c);
-      setAiStatus(ai);
       setError('');
     } catch (e) {
       if (e.status !== 401) setError(e.message);
@@ -140,14 +136,22 @@ export default function App() {
       setFiles([]);
       setAlerts([]);
       setSelected(null);
-      setAiStatus(null);
       setSessionNotice('');
     } catch (e) {
       setError(e.message);
     }
   }
 
-  if (checking) return <div className="loading-screen">Loading your workspace…</div>;
+  if (checking) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-badge">
+          <span className="brand-icon loading-emblem"><Layers size={22} /></span>
+          <span>Loading your workspace…</span>
+        </div>
+      </div>
+    );
+  }
   if (!user) return <Login onLogin={login} notice={sessionNotice} />;
 
   const deptName = config.departments.find(d => d.id === user.department_id)?.name;
@@ -172,11 +176,6 @@ export default function App() {
     onNavigate: setView,
     onProfile: p => setUser(u => ({ ...u, name: p.name })),
   };
-  const aiBadge = aiStatus
-    ? aiStatus.active_backend === 'local'
-      ? 'Local ML + Parser'
-      : `AI · ${aiStatus.active_backend.toUpperCase()}`
-    : null;
 
   return (
     <div className="app-shell">
@@ -191,7 +190,7 @@ export default function App() {
             <button className={view === key ? 'active' : ''} key={key} onClick={() => setView(key)} aria-current={view === key ? 'page' : undefined}>
               <Icon size={19} />
               {label}
-              {key === 'alerts' && <span className="nav-count">{alerts.length}</span>}
+              {key === 'alerts' && <span className={`nav-count${alerts.length > 0 ? ' has-alerts' : ''}`}>{alerts.length}</span>}
             </button>
           ))}
         </nav>
@@ -213,67 +212,68 @@ export default function App() {
       </aside>
 
       <div className="main-shell">
-        <header className="topbar">
-          <div>Government File Intelligence <span>/</span> {labels[user.role]}</div>
-          <div>
-            {aiBadge && <span className="ai-pill"><Bot size={13} />{aiBadge}</span>}
-            <span className={'connection ' + (live ? 'online' : '')}>
-              {live ? 'Live updates connected' : 'Reconnecting · refresh available'}
-            </span>
-            <span className="date">{new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
-          </div>
-        </header>
-
         <main>
-          <div className="page-heading">
-            <div>
-              <span className="eyebrow">{eyebrow}</span>
-              <h1>{titles[view]?.[0]}</h1>
-              <p>{titles[view]?.[1]}</p>
-            </div>
-            <button onClick={load} disabled={loading}>
-              <RefreshCw size={16} className={loading ? 'spin' : ''} /> Refresh
-            </button>
-          </div>
-
-          {error && <div className="error" role="alert">{error}</div>}
-
-          {view === 'alerts' ? (
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <h3>Active stagnation alerts</h3>
-                  <p>Alerts are scoped to your access. Refresh runs automatically.</p>
+          <div className="page-transition" key={view}>
+            <header className="workspace-header">
+              <div className="workspace-meta">
+                <span className="eyebrow">{eyebrow}</span>
+                <div className="workspace-status">
+                  <span className={'connection ' + (live ? 'online' : '')}>
+                    {live ? 'Live updates connected' : 'Reconnecting · refresh available'}
+                  </span>
+                  <span className="date">{new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                 </div>
-                <span className="count">{alerts.length} active</span>
               </div>
-              {alerts.length ? (
-                alerts.map(a => (
-                  <button className="alert-row" key={a.id} onClick={() => setSelected(a.file_id)}>
-                    <Bell size={20} />
-                    <div>
-                      <b>{a.file_id}</b>
-                      <p>{files.find(f => f.id === a.file_id)?.title}</p>
-                    </div>
-                    <Badge value={a.severity} />
-                    <small>{new Date(a.created_at).toLocaleString()}</small>
-                  </button>
-                ))
-              ) : (
-                <Empty>No active alerts. All files are within current thresholds.</Empty>
-              )}
-            </section>
-          ) : user.role === 'citizen' ? (
-            <Citizen {...shared} />
-          ) : user.role === 'officer' ? (
-            <Officer {...shared} />
-          ) : user.role === 'clerk' ? (
-            <Clerk {...shared} />
-          ) : user.role === 'monitor' ? (
-            <Monitor {...shared} />
-          ) : (
-            <Admin {...shared} />
-          )}
+              <div className="page-heading">
+                <div>
+                  <h1>{titles[view]?.[0]}</h1>
+                  <p>{titles[view]?.[1]}</p>
+                </div>
+                <button onClick={load} disabled={loading}>
+                  <RefreshCw size={16} className={loading ? 'spin' : ''} /> Refresh
+                </button>
+              </div>
+            </header>
+
+            {error && <div className="error" role="alert">{error}</div>}
+
+            {view === 'alerts' ? (
+              <section className="panel">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Active stagnation alerts</h3>
+                    <p>Alerts are scoped to your access. Refresh runs automatically.</p>
+                  </div>
+                  <span className="count">{alerts.length} active</span>
+                </div>
+                {alerts.length ? (
+                  alerts.map((a, idx) => (
+                    <button className="alert-row" style={{ '--row-i': idx }} key={a.id} onClick={() => setSelected(a.file_id)}>
+                      <Bell size={20} />
+                      <div>
+                        <b>{a.file_id}</b>
+                        <p>{files.find(f => f.id === a.file_id)?.title}</p>
+                      </div>
+                      <Badge value={a.severity} />
+                      <small>{new Date(a.created_at).toLocaleString()}</small>
+                    </button>
+                  ))
+                ) : (
+                  <Empty>No active alerts. All files are within current thresholds.</Empty>
+                )}
+              </section>
+            ) : user.role === 'citizen' ? (
+              <Citizen {...shared} />
+            ) : user.role === 'officer' ? (
+              <Officer {...shared} />
+            ) : user.role === 'clerk' ? (
+              <Clerk {...shared} />
+            ) : user.role === 'monitor' ? (
+              <Monitor {...shared} />
+            ) : (
+              <Admin {...shared} />
+            )}
+          </div>
 
           <footer className="main-footer">
             FileFlow <span>Probable causes are recommendations. Officials retain final authority.</span>

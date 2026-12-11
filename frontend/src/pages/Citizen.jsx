@@ -225,9 +225,10 @@ export default function Citizen({ files, config, view, onChange, onProfile, onNa
               {['All', 'Application', 'Complaint'].map(s => <option key={s}>{s}</option>)}
             </select>
           </div>
-          {visible.map(f => (
+          {visible.map((f, idx) => (
             <button
               className={'submission-card ' + (selected === f.file_id ? 'selected' : '')}
+              style={{ '--row-i': idx }}
               key={f.file_id}
               onClick={() => {
                 setSelected(f.file_id);
@@ -255,7 +256,7 @@ export default function Citizen({ files, config, view, onChange, onProfile, onNa
         </section>
 
         {record && (
-          <section className="panel intake">
+          <section className="panel intake citizen-detail-enter" key={record.file_id}>
             <PublicStatus record={record} />
             {record.status === 'Active' && (
               <>

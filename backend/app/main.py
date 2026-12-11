@@ -147,8 +147,100 @@ def files(user=Depends(current_user), db=Depends(get_db)):
 
 
 def file_detail_payload(db, f):
-    def rows(model, fields):
-        return [{k: getattr(x, k) for k in fields} for x in db.scalars(select(model).where(model.file_id == f.id).order_by(model.id.desc()))]
+    remark_rows = list(db.scalars(select(Remark).where(Remark.file_id == f.id).order_by(Remark.id.desc())))
+    movement_rows = list(db.scalars(select(Movement).where(Movement.file_id == f.id).order_by(Movement.id.desc())))
+    action_rows = list(db.scalars(select(PendingAction).where(PendingAction.file_id == f.id).order_by(PendingAction.id.desc())))
+
+    actor_ids = {
+        uid
+        for uid in (
+            [r.author_id for r in remark_rows]
+            + [m.actor_id for m in movement_rows]
+            + [a.actor_id for a in action_rows]
+        )
+        if uid is not None
+    }
+    users_by_id = (
+        {u.id: u for u in db.scalars(select(User).where(User.id.in_(actor_ids)))}
+        if actor_ids
+        else {}
+    )
+
+    def actor_meta(uid):
+        u = users_by_id.get(uid)
+        return (u.name, u.role) if u else (None, None)
+
+    remarks = []
+    for r in remark_rows:
+        name, role = actor_meta(r.author_id)
+        remarks.append({
+            'id': r.id,
+            'text': r.text,
+            'created_at': r.created_at,
+            'author_name': name,
+            'author_role': role,
+        })
+
+    movements = []
+    for m in movement_rows:
+        name, role = actor_meta(m.actor_id)
+        movements.append({
+            'from_stage': m.from_stage,
+            'to_stage': m.to_stage,
+            'entered_at': m.entered_at,
+            'exited_at': m.exited_at,
+            'note': m.note,
+            'actor_name': name,
+            'actor_role': role,
+        })
+
+    actions = []
+    for a in action_rows:
+        name, role = actor_meta(a.actor_id)
+        actions.append({
+            'officer_decision': a.officer_decision,
+            'note': a.note,
+            'created_at': a.created_at,
+            'status': a.status,
+            'actor_name': name,
+            'actor_role': role,
+        })
+
+    handlers_seen = {}
+    for m in reversed(movement_rows):
+        name, role = actor_meta(m.actor_id)
+        if m.actor_id and role and role != 'citizen' and m.actor_id not in handlers_seen:
+            handlers_seen[m.actor_id] = {'name': name, 'role': role}
+    for a in reversed(action_rows):
+        name, role = actor_meta(a.actor_id)
+        if a.actor_id and role and role != 'citizen' and a.actor_id not in handlers_seen:
+            handlers_seen[a.actor_id] = {'name': name, 'role': role}
+
+    stage_moves = [m for m in movement_rows if m.from_stage is not None]
+    staff_stage_actors = {
+        m.actor_id
+        for m in stage_moves
+        if m.actor_id in users_by_id and users_by_id[m.actor_id].role != 'citizen'
+    }
+    single_handler_completion = bool(
+        f.status in ('Resolved', 'Rejected')
+        and len(stage_moves) >= 2
+        and len(staff_stage_actors) == 1
+    )
+
+    completed_by = None
+    if f.status == 'Resolved':
+        res_move = next((m for m in movement_rows if m.to_stage == 'Resolution'), None)
+        if res_move:
+            name, role = actor_meta(res_move.actor_id)
+            if name:
+                completed_by = {'name': name, 'role': role, 'at': res_move.entered_at}
+    elif f.status == 'Rejected':
+        rej_act = next((a for a in action_rows if a.officer_decision == 'Reject'), None)
+        if rej_act:
+            name, role = actor_meta(rej_act.actor_id)
+            if name:
+                completed_by = {'name': name, 'role': role, 'at': rej_act.created_at}
 
     submission = db.scalar(select(Submission).where(Submission.file_id == f.id))
     docs = [
@@ -167,9 +259,12 @@ def file_detail_payload(db, f):
     ]
     return {
         **serialize_file(db, f),
-        'remarks': rows(Remark, ['id', 'text', 'created_at']),
-        'movements': rows(Movement, ['from_stage', 'to_stage', 'entered_at', 'exited_at', 'note']),
-        'actions': rows(PendingAction, ['officer_decision', 'note', 'created_at', 'status']),
+        'remarks': remarks,
+        'movements': movements,
+        'actions': actions,
+        'handlers': list(handlers_seen.values()),
+        'single_handler_completion': single_handler_completion,
+        'completed_by': completed_by,
         'documents': docs,
         'submission': public_submission(db, submission) if submission else None,
     }
